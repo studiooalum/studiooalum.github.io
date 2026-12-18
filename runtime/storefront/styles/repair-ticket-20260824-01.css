@@ -612,3 +612,22 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+
+.repair-ticket-message__edit {
+  border: 0;
+  padding: 2px 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.repair-ticket-message-editor { display: grid; gap: 10px; min-width: 0; }
+.repair-ticket-message-editor p { margin: 0; font-size: 13px; line-height: 1.6; }
+.repair-ticket-message-editor__actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.repair-ticket-message-editor__actions button {
+  min-height: 44px; padding: 8px 16px; border: 1px solid #111;
+  background: #fff; color: #111; font: inherit; cursor: pointer;
+}
+.repair-ticket-message-editor__actions button:disabled { opacity: .55; cursor: wait; }

@@ -294,15 +294,15 @@ function renderMessages(ticket) {
   const labels = { customer: "고객", admin: "Studio OALUM", system: "상태 안내" };
   dom.messages.innerHTML = messages.map((message) => {
     const canDelete = message.authorType === state.viewerType && message.authorType !== "system";
-    const body = message.authorType === "system" && String(message.body || "").startsWith("수선 접수가 완료")
-      ? "수선 접수가 완료 되었습니다. 확인 후 진행 방향과 예상 가격을 안내 드립니다.\n\n오알룸 배송지\n(02412)서울특별시 동대문구 이문로42길 5 201호\n010-4746-5999"
-      : message.body || "";
+    const canEdit = state.viewerType === "admin" && message.authorType === "system" && ticket.status !== "closed";
+    const body = message.body || "";
     return `
     <article class="repair-ticket-message repair-ticket-message--${escapeHtml(message.authorType)}">
       <div class="repair-ticket-message__meta">
         <span class="repair-ticket-message__author">${escapeHtml(labels[message.authorType] || message.authorType)}</span>
         <span class="repair-ticket-message__meta-actions">
           <time>${escapeHtml(formatDate(message.createdAt))}</time>
+          ${canEdit ? `<button type="button" class="repair-ticket-message__edit" data-message-edit="${escapeHtml(message.id)}" aria-label="자동 메시지 수정">수정</button>` : ""}
           ${canDelete ? `<button type="button" class="repair-ticket-message__delete" data-message-delete="${escapeHtml(message.id)}" aria-label="메시지 삭제">×</button>` : ""}
         </span>
       </div>
@@ -311,6 +311,65 @@ function renderMessages(ticket) {
     </article>
   `;
   }).join("");
+}
+
+function editSystemMessage(messageId, article) {
+  if (!article || article.querySelector(".repair-ticket-message-editor")) return;
+  const message = state.ticket?.messages?.find((item) => item.id === messageId);
+  if (state.viewerType !== "admin" || message?.authorType !== "system" || state.ticket?.status === "closed") return;
+  const editor = document.createElement("form");
+  editor.className = "repair-ticket-message-editor";
+  editor.innerHTML = `
+    <label class="repair-ticket-message-field"><span>자동 메시지 내용</span>
+      <textarea name="body" rows="8" maxlength="4000" required></textarea>
+    </label>
+    <p>수정 내용은 티켓에 반영됩니다. 이미 발송된 알림은 변경되지 않습니다.</p>
+    <div class="repair-ticket-message-editor__actions">
+      <button type="submit">수정 저장</button>
+      <button type="button" data-edit-cancel>취소</button>
+    </div>
+    <p role="status" aria-live="polite"></p>`;
+  const original = article.querySelector(".repair-ticket-message__body");
+  const editButton = article.querySelector("[data-message-edit]");
+  const textarea = editor.elements.body;
+  const status = editor.querySelector('[role="status"]');
+  textarea.value = message.body || "";
+  original.hidden = true;
+  editButton.hidden = true;
+  original.after(editor);
+  textarea.focus();
+  const cancel = () => { editor.remove(); original.hidden = false; editButton.hidden = false; editButton.focus(); };
+  editor.querySelector("[data-edit-cancel]").addEventListener("click", cancel);
+  let saving = false;
+  editor.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (saving) return;
+    const body = textarea.value.trim();
+    if (!body) { status.textContent = "메시지 내용을 입력해주세요."; textarea.focus(); return; }
+    saving = true;
+    textarea.disabled = true;
+    editor.querySelectorAll("button").forEach((button) => { button.disabled = true; });
+    status.textContent = "저장 중입니다.";
+    try {
+      const response = await fetch(`/api/repairs/tickets/${encodeURIComponent(ticketId)}`, {
+        method: "PATCH",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ messageId, body, expectedBody: message.body }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.ok) throw new Error(payload?.error || "자동 메시지를 수정하지 못했습니다.");
+      state.ticket = payload.ticket;
+      renderTicket();
+      setFormStatus("자동 메시지를 수정했습니다.", "success");
+    } catch (error) {
+      status.textContent = error.message || "자동 메시지를 수정하지 못했습니다.";
+    } finally {
+      saving = false;
+      textarea.disabled = false;
+      editor.querySelectorAll("button").forEach((button) => { button.disabled = false; });
+    }
+  });
 }
 
 async function deleteMessage(messageId) {
@@ -427,6 +486,11 @@ dom.messages?.addEventListener("click", (event) => {
     openImageLightbox(imageButton);
     return;
   }
+  const editButton = event.target.closest("[data-message-edit]");
+  if (editButton) {
+    editSystemMessage(editButton.dataset.messageEdit, editButton.closest(".repair-ticket-message"));
+    return;
+  }
   const button = event.target.closest("[data-message-delete]");
   if (button) void deleteMessage(button.dataset.messageDelete);
 });
@@ -471,3 +535,4 @@ dom.form?.elements.attachments?.addEventListener("change", async () => {
 dom.refresh?.addEventListener("click", () => void load());
 window.addEventListener("pagehide", clearObjectUrls);
 void load();
+

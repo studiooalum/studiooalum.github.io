@@ -597,6 +597,43 @@ export async function createRepairTicketMessage(env, input, attachments = []) {
   return { duplicate: false, messageId, notificationIds: notifications.map((notification) => notification.id) };
 }
 
+export async function updateRepairTicketSystemMessage(env, input) {
+  if (input.viewerType !== "admin") {
+    throw Object.assign(new Error("관리자만 자동 메시지를 수정할 수 있습니다."), { status: 403 });
+  }
+  const database = requireDb(env);
+  const ticketId = cleanText(input.ticketId, 80);
+  const messageId = cleanText(input.messageId, 80);
+  const body = sanitizeMessageBody(input.body);
+  if (typeof input.expectedBody !== "string") {
+    throw Object.assign(new Error("최신 메시지를 다시 불러와주세요."), { status: 400 });
+  }
+  const ticket = await database.prepare("SELECT status FROM repair_tickets WHERE id = ? LIMIT 1").bind(ticketId).first();
+  if (!ticket) throw Object.assign(new Error("Repair Ticket을 찾을 수 없습니다."), { status: 404 });
+  if (ticket.status === "closed") {
+    throw Object.assign(new Error("종료된 Repair Ticket의 메시지는 수정할 수 없습니다."), { status: 409 });
+  }
+  const message = await database.prepare("SELECT author_type, body FROM repair_ticket_messages WHERE id = ? AND ticket_id = ? LIMIT 1").bind(messageId, ticketId).first();
+  if (!message) throw Object.assign(new Error("수정할 메시지를 찾을 수 없습니다."), { status: 404 });
+  if (message.author_type !== "system") {
+    throw Object.assign(new Error("자동 메시지만 수정할 수 있습니다."), { status: 403 });
+  }
+  if (message.body !== input.expectedBody) {
+    throw Object.assign(new Error("다른 화면에서 먼저 수정했습니다. 최신 메시지를 다시 불러와주세요."), { status: 409 });
+  }
+  if (message.body === body) return { changed: false };
+  const result = await database.prepare(`
+    UPDATE repair_ticket_messages
+    SET body = ?
+    WHERE id = ? AND ticket_id = ? AND author_type = 'system' AND body = ?
+      AND EXISTS (SELECT 1 FROM repair_tickets WHERE id = ? AND status = 'open')
+  `).bind(body, messageId, ticketId, input.expectedBody, ticketId).run();
+  if (!Number(result.meta?.changes)) {
+    throw Object.assign(new Error("메시지 또는 티켓 상태가 변경되었습니다. 새로고침 후 다시 확인해주세요."), { status: 409 });
+  }
+  return { changed: true };
+}
+
 export async function deleteRepairTicketMessage(env, input) {
   const database = requireDb(env);
   const ticketId = cleanText(input.ticketId, 80);
@@ -653,3 +690,4 @@ export async function readRepairTicketAttachment(env, attachmentId) {
     contentType: row.content_type,
   };
 }
+

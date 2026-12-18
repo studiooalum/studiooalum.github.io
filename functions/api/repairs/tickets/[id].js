@@ -3,6 +3,7 @@ import {
   createRepairTicketAttachmentId,
   createRepairTicketMessage,
   deleteRepairTicketMessage,
+  updateRepairTicketSystemMessage,
   markRepairTicketRead,
   readRepairTicketById,
 } from "../../../../cloudflare/lib/repair-tickets.js";
@@ -122,6 +123,27 @@ export async function onRequestPost(context) {
   }
 }
 
+export async function onRequestPatch(context) {
+  try {
+    const access = await authorizeRepairTicketAccess(context, context.params?.id);
+    if (access.viewerType !== "admin") {
+      return json(context.env, { ok: false, error: "관리자만 자동 메시지를 수정할 수 있습니다." }, { status: 403 });
+    }
+    const payload = await context.request.json().catch(() => ({}));
+    await updateRepairTicketSystemMessage(context.env, {
+      ticketId: access.ticket.id,
+      messageId: payload.messageId,
+      body: payload.body,
+      expectedBody: payload.expectedBody,
+      viewerType: access.viewerType,
+    });
+    const current = await readRepairTicketById(context.env, access.ticket.id);
+    return json(context.env, { ok: true, viewerType: access.viewerType, ticket: current.ticket });
+  } catch (error) {
+    return errorResponse(context.env, error, "자동 메시지를 수정하지 못했습니다.");
+  }
+}
+
 export async function onRequestDelete(context) {
   try {
     const access = await authorizeRepairTicketAccess(context, context.params?.id);
@@ -143,3 +165,4 @@ export async function onRequestDelete(context) {
     return errorResponse(context.env, error, "메시지를 삭제하지 못했습니다.");
   }
 }
+
